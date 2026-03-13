@@ -1,0 +1,105 @@
+﻿FUNCTION_BLOCK "master_control"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      i_start_button : Bool;
+      i_stop_button : Bool;
+      i_reset_button : Bool;
+      i_emergency_stop : Bool;
+      i_manual_auto_switch : Bool;
+      i_cycle_complete : Bool;
+   END_VAR
+
+   VAR_OUTPUT 
+      q_EStop_active : Bool;
+      q_automode_active : Bool;
+      q_manualmod_active : Bool;
+      q_start_light : Bool;
+      q_stop_light : Bool;
+      q_reset_light : Bool;
+      q_manual_light : Bool;
+      q_auto_light : Bool;
+      q_reset_counter_pulse : Bool;
+      q_Stop_Requested : Bool;
+   END_VAR
+
+   VAR 
+      stat_automode_latch : Bool;
+      stat_reset_edge : Bool;
+      stat_Stop_Request_Edge : Bool;
+      stat_Stop_Request_Flag : Bool;
+   END_VAR
+
+
+BEGIN
+	// Priority 1: emergency stop
+	// the signal is normally closed, so false means it's been pressed
+	IF NOT #i_emergency_stop THEN
+	    #q_EStop_active := true;
+	    #stat_automode_latch := false; // force quto run latch off 
+	    #q_automode_active := false;
+	    #q_manualmod_active := false;
+	    // set lights to a safe/alarm state
+	    #q_start_light := false;
+	    #q_stop_light := TRUE;
+	    #q_reset_light := TRUE;
+	    #q_auto_light := false;
+	    #q_manual_light := false;
+	    RETURN;
+	ELSE
+	    #q_EStop_active := false;
+	END_IF;
+	// priority 2: manual/auto mode selection 
+	IF #i_manual_auto_switch = TRUE THEN // switch in auto position 
+	    #q_manualmod_active := FALSE;
+	    #q_manual_light := FALSE;
+	    #q_auto_light := TRUE;
+	    // latch stop request logic 
+	    // one time pulse from stop button sets the stop request flag 
+	    IF NOT #i_stop_button OR "hmi_Stop_Button" AND NOT #stat_Stop_Request_Edge THEN
+	        #stat_Stop_Request_Flag := TRUE;
+	    END_IF;
+	    #stat_Stop_Request_Edge := NOT #i_stop_button;
+	    
+	    IF #i_start_button THEN
+	        #stat_automode_latch := TRUE; // set the latch
+	        #stat_Stop_Request_Flag := FALSE; // new start override on old stop request 
+	    END_IF;
+	    // the latch is reset if the sorter confirms it has completed  cycle 
+	    IF #i_cycle_complete AND #stat_Stop_Request_Flag THEN
+	        #stat_automode_latch := FALSE;
+	    END_IF;
+	    
+	ELSE // switch in manual position 
+	    #q_manualmod_active := TRUE;
+	        #q_manual_light := TRUE;
+	        #q_auto_light := FALSE;
+	        // force auto mode off and break the latch if operator switch for manual
+	        #stat_automode_latch := FALSE;
+	        #stat_Stop_Request_Flag := FALSE; // reset flag when switching modes 
+	    END_IF;
+	// Connect the latch to the main output signal 
+	    #q_automode_active := #stat_automode_latch;
+	    #q_Stop_Requested := #stat_Stop_Request_Flag; // pass the flag to the sorter 
+	
+	// priority 3: operator lights
+	IF #q_automode_active THEN
+	    #q_start_light := TRUE; // green light = running 
+	    #q_stop_light := FALSE;
+	ELSE
+	    #q_start_light := FALSE;
+	    #q_stop_light := TRUE; // red light = stopped /idle 
+	END_IF;
+	// priority 4:reset button logic 
+	// one scan pulse when the reset button is pressed 
+	IF #i_reset_button AND NOT #stat_reset_edge THEN
+	    #q_reset_counter_pulse := TRUE; // output is true for one scan
+	ELSE
+	    #q_reset_counter_pulse := FALSE;
+	END_IF;
+	#stat_reset_edge := #i_reset_button; // store the current state for the next scan
+	// the reset light shoud be on when the buttonn is being held down
+	#q_reset_light := #i_reset_button;
+	
+END_FUNCTION_BLOCK
+

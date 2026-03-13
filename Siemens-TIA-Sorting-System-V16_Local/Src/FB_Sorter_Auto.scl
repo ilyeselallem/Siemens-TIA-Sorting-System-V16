@@ -1,0 +1,119 @@
+﻿FUNCTION_BLOCK "FB_Sorter_Auto"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      i_automode_active : Bool;
+      i_low_sensor : Bool;
+      i_high_sensor : Bool;
+      i_transfer_loaded : Bool;
+      i_at_left_exit : Bool;
+      i_at_right_exit : Bool;
+      i_reset_counter_pulse : Bool;
+      i_stop_requested : Bool;
+   END_VAR
+
+   VAR_OUTPUT 
+      q_conv_entry : Bool;
+      q_conv_left : Bool;
+      q_conv_right : Bool;
+      q_transfer_load : Bool;
+      q_transfer_left : Bool;
+      q_trans_right : Bool;
+      q_current_count : DInt;
+      q_cycle_complete_and_stopped : Bool;
+   END_VAR
+
+   VAR 
+      stat_currentstate : Int;
+      stat_ishigh_box : Bool;
+      stat_stop_flag : Bool;
+   END_VAR
+
+
+BEGIN
+	// stop request from operator 
+	IF #i_stop_requested THEN
+	    #stat_stop_flag := TRUE;
+	END_IF;
+	// reset counter 
+	IF #i_reset_counter_pulse THEN
+	    #q_current_count := 0;
+	END_IF;
+	// safety override
+	// if auto mode is not active, reset to the idle state and exit so cant run in manual or e-stop
+	IF NOT #i_automode_active THEN
+	    #stat_currentstate := 0;
+	    // turn off all actuator outpusts controlled by this block 
+	    #q_conv_entry := FALSE;
+	    #q_transfer_load := FALSE;
+	    #q_transfer_left := FALSE;
+	    #q_trans_right := FALSE;
+	    #q_conv_left := FALSE;
+	    #q_conv_right := FALSE;
+	    RETURN; // exit the block 
+	END_IF;
+	// counter reset logic 
+	IF #i_reset_counter_pulse THEN
+	    #q_current_count := 0;
+	END_IF;
+	// output for auto mode 
+	#q_conv_left := TRUE;
+	#q_conv_right := TRUE;
+	// transfer action off. thy only turn on when needed 
+	#q_trans_right := FALSE;
+	#q_transfer_left := FALSE;
+	
+	// state machine logic only runs if auto mode is active 
+	CASE #stat_currentstate OF
+	    0: // state 0: waiting for box 
+	        #q_conv_entry := FALSE;
+	        #q_transfer_load := FALSE;
+	        #q_cycle_complete_and_stopped := TRUE; // reoport that we are safely stopped and idl  
+	        IF #i_automode_active AND NOT #i_stop_requested THEN
+	            #q_cycle_complete_and_stopped := FALSE;
+	            #q_conv_entry := TRUE;
+	            #q_transfer_load := TRUE;
+	            #stat_currentstate := 1;
+	        END_IF;
+	        
+	    1: // state 1: evaluate and wait for transfer 
+	        #q_conv_entry := TRUE;
+	        #q_transfer_load := TRUE;
+	        IF #i_low_sensor THEN
+	            IF #i_high_sensor THEN
+	                #stat_ishigh_box := TRUE; // memorize that it's a high box
+	            ELSE
+	                #stat_ishigh_box := FALSE;
+	            END_IF;
+	        END_IF;
+	        IF #i_transfer_loaded THEN
+	            #q_conv_entry := FALSE; // stops entry conveyor to prevent crash
+	            #q_transfer_load := FALSE; // stop the transfer rollers 
+	            IF #stat_ishigh_box = TRUE THEN
+	                #stat_currentstate := 2; // high box route right 
+	            ELSE
+	                #stat_currentstate := 3; // low box route left 
+	            END_IF;
+	        END_IF;
+	    2: // state 2: route high box right 
+	        #q_conv_entry := FALSE;
+	        #q_trans_right := TRUE; // activate transfer to the right 
+	        IF NOT #i_at_right_exit THEN
+	            #q_current_count := #q_current_count + 1; // increment the counter
+	            #stat_currentstate := 0; // go back to idl
+	        END_IF;
+	    3: // state 3: low box left 
+	        #q_conv_entry := FALSE;
+	        #q_transfer_left := TRUE; // transfer to the left 
+	        IF NOT #i_at_left_exit THEN
+	            #q_current_count := #q_current_count + 1; // incremant the counter 
+	            #stat_currentstate := 0; // go back to idl
+	        END_IF;
+	    ELSE
+	        #stat_currentstate := 0;
+	END_CASE;
+	            
+	        
+	    
+END_FUNCTION_BLOCK
+
